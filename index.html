@@ -816,8 +816,8 @@ const App = () => {
         // 'ÇELİK'.toLowerCase() noktalı i üretip eşleşmeyi bozuyor;
         // karşılaştırma Türkçe BÜYÜK harfle yapılıyor.
         const buyuk = (t) => String(t == null ? '' : t).toLocaleUpperCase('tr').replace(/\s+/g, ' ').trim();
-        const cetveller = instruments.filter(i =>
-            buyuk(i.name).indexOf('ÇELİK CETVEL') >= 0 || String(i.serialNumber).trim() === '20244561');
+        const cetveller = instruments.filter(i => !i.kullanimDisi
+            && (buyuk(i.name).indexOf('ÇELİK CETVEL') >= 0 || String(i.serialNumber).trim() === '20244561'));
         if (!cetveller.length) return;
 
         const konumaGore = new Map();
@@ -1114,6 +1114,11 @@ return instruments.map(instrument => {
     };
 
     const handleAddRecord = (instrumentId) => {
+        // Kullanim disi cihaza yeni kalibrasyon/dogrulama acilmaz (eski kayitlar duzenlenebilir)
+        if (instruments.find(i => i.id === instrumentId)?.kullanimDisi) {
+            toastService.warning('Bu cihaz kullanım dışı: yeni kalibrasyon veya doğrulama eklenemez. Yeniden kullanılacaksa önce cihaz kartında "Kullanım Dışı" işaretini kaldırın.');
+            return;
+        }
         setInstrumentIdForNewRecord(instrumentId);
         setEditingRecord(null);
         setCalibrationFormOpen(true);
@@ -1541,6 +1546,7 @@ return instruments.map(instrument => {
         // baska tesiste de varsa iki cihaz ayni nesneyle eziliyordu.
         let updatedInstrumentsMap = new Map();
         const bulunmayanOnceki = [];
+        const pasifCihazlar = [];
 
         rows.forEach((row, rowIndex) => {
             const rowData = {};
@@ -1651,6 +1657,12 @@ return instruments.map(instrument => {
                         || konumListesi(cihaz.location).map(_katla).includes(_katla(rowData.location)))) existingInstrument = cihaz;
             }
 
+            // Kullanim disi cihaza kayit iceren satir islenmez (kart ve son tarih de degismez)
+            if (existingInstrument && existingInstrument.kullanimDisi && rowData.date) {
+                pasifCihazlar.push((existingInstrument.id || '?') + ' · ' + (existingInstrument.name || ''));
+                return;
+            }
+
             const instrumentDataFromRow = Object.fromEntries(
                 Object.entries(restOfRowData).filter(([_, v]) => v !== undefined && v !== null && String(v).trim() !== '')
             );
@@ -1716,7 +1728,7 @@ return instruments.map(instrument => {
                 
                 if (rowData.referenceInstrumentSerial) {
                     const allPossibleInstruments = [...instruments, ...Array.from(newInstrumentsFromExcel.values())];
-                    const refInst = allPossibleInstruments.find(i => i.serialNumber === rowData.referenceInstrumentSerial);
+                    const refInst = allPossibleInstruments.find(i => i.serialNumber === rowData.referenceInstrumentSerial && !i.kullanimDisi);
                     if (refInst) newRecord.referenceInstrumentId = refInst.id;
                 }
                 // MEVCUT cihazin ayni tarihli ayni tip kaydi varsa tekrar
@@ -1734,6 +1746,8 @@ return instruments.map(instrument => {
             }
         });
         
+        if (pasifCihazlar.length) toastService.warning(pasifCihazlar.length + ' satır atlandı: cihaz kullanım dışı, yeni kayıt eklenmedi — '
+            + pasifCihazlar.slice(0, 5).join(', ') + (pasifCihazlar.length > 5 ? ' …' : ''));
         if (belirsizSeri) toastService.warning(belirsizSeri + ' satır atlandı: seri no birden çok tesiste var, satırda konum yazılmamış.');
         if (updatedInstrumentsMap.size === 0 && newInstrumentsFromExcel.size === 0 && newRecords.length === 0) {
             // Sadece "bulunamadi" demek teshis birakmiyordu: kac satir okundu,
@@ -4595,10 +4609,11 @@ const CalibrationForm = ({ isOpen, onClose, onSave, onUpdateRecord, onIzinSapma,
         const today = new Date();
         return instruments.filter(i => {
             if (i.id === instrument.id || !i.lastCalibrationDate) return false;
+            if (i.kullanimDisi && i.id !== record?.referenceInstrumentId) return false;   // eski kaydin referansi gorunur kalir
             const nextDate = calculateNextCalibrationDate(i.lastCalibrationDate, i.calibrationInterval);
             return nextDate && nextDate > today;
         });
-    }, [instruments, instrument]);
+    }, [instruments, instrument, record]);
     
     useEffect(() => {
         if (record) {
@@ -6116,7 +6131,7 @@ root.render(e(App));
   <!-- App Version Badge -->
   <div id="app-version" class="fixed bottom-3 right-3 z-40 pointer-events-none">
     <span class="inline-block px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 shadow-sm">
-      Caltrack ver10.22.4
+      Caltrack ver10.22.5
     </span>
   </div>
 
